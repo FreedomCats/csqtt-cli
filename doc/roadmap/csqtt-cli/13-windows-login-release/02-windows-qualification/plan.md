@@ -90,8 +90,8 @@ on each other or on access to the Windows runner.
 7. **Decide on this SHA.** Report any failure, unexplained skip or cleanup defect
    to `lead` with the affected command and evidence. Investigate before retrying;
    if a repair needs its own task, hand it to `lead` and keep qualification open.
-   After reviewed fixes are committed, or **any** other pre-tag edit, start the
-   complete matrix again on the new SHA. Otherwise hand the qualified SHA and
+   Identify the affected checks after a change. Qualify the final release code;
+   do not repeat unrelated suites for a journal or documentation edit. Hand the tested SHA and
    results privately to `lead` for [publication](../03-publish-release/plan.md).
    That task checks Linux and Windows CI for the same SHA before tagging it.
    Commit outcome-only roadmap updates after the tag; do not advance the candidate

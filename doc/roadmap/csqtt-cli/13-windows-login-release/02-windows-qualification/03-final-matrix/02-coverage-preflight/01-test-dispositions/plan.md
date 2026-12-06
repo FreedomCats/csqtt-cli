@@ -45,9 +45,7 @@ new harness or live provider validation is needed.
    pre-connect guard error, in the offline baseline.
 4. Keep that exception separate from the Yandex permission, which applies
    solely to `TestDNSGuardPermitsPrograms`, not to `netguard` or the core.
-   Hand the two non-overlapping windows and the offline dispositions to the
-   readiness check; a missing restriction is a no-go, not permission to widen
-   either window.
+   Record which named tests ran. The permissions describe the tests; they do not require a separate operating-system admission policy.
 
 ## Done when
 

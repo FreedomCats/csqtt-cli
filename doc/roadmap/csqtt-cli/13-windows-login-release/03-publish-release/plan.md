@@ -22,7 +22,7 @@ matching shell and patched core; no backport, new platform or core migration.
   and [IP-only sessions surviving domain updates](../../09-backlog/04-routing-update-sessions/plan.md)
   (П11). Preserve their documented limits; unrelated backlog is not a release gate.
   Remote `main`, the native qualification and successful normal Linux **and** Windows
-  CI must identify the same final commit. On any SHA change, requalify before tagging.
+  CI must identify the same final commit. Keep the tested SHA fixed whenever possible. If it changes, reconcile the diff and verify affected outputs; a report-only edit is not itself a reason to repeat the native suite.
   Only then may `lead` push the new lightweight `v0.8.1` tag at that SHA.
 - **Before publication:** the tag-push workflow passed for that tag and created a
   draft. Download its Windows amd64 ZIP, Linux amd64 and arm64 tarballs and original

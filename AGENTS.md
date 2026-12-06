@@ -114,6 +114,12 @@ Best of all — facts from the primary source: a live recording of how a page or
 behaves, an analysis of responses. Where the description came from (a file of the foreign
 project, without paths from the machine) — say in the stage journal (`doc/local/`).
 
+## Test scope and reruns
+
+Start with the project's standard test command and the user's actual constraints. Permission to run a network probe does not require proving that no other process has network access. Do not introduce firewall policies or release gates unless required. If a concrete new risk calls for an extra control, explain it and agree on the smallest useful change first. Existing security and privacy rules still apply.
+
+Before repeating a test, say what changed and which result it affects. Run the affected check first after a fix, and run the full suite on the final release code. A change to file transfer, sign-in or a report is not a reason to repeat an otherwise valid run. For documentation-only changes, check the affected documentation or package rather than unrelated code. Record preparation time separately from test time.
+
 ## Commits
 
 Author and committer are only `FreedomCats <noreply@freedomcats.invalid>` (set in the

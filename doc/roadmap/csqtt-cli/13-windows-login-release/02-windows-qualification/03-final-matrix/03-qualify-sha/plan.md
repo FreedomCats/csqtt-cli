@@ -1,6 +1,7 @@
 ---
 kind: task
-status: todo
+status: in-progress
+detailed: true
 depends: [01-route-oracle, 02-coverage-preflight]
 ---
 
@@ -13,6 +14,12 @@ identify the clean final `main` SHA. Execute the [parent matrix](../../plan.md#n
 on that SHA, with its isolation, opt-ins and cleanup checks. Stop if a required
 capability is missing; do not substitute a selected suite for qualification.
 
+## Steps
+
+1. Stage the clean candidate. Record the SHA, native tool versions, initial state and command exit codes.
+2. Follow the [native matrix](../../plan.md#native-matrix-for-the-final-candidate): build, vet, unfiltered Go and Rust suites, then the named opt-ins and interactive local browser tests. Use ordinary test networking for the agreed probes. No new firewall policies or packet inspection gates.
+3. Record per-suite elapsed time, pass/fail/skip and cleanup. Rerun a check only for an identified change or cause; distinguish any later repair from the original result.
+
 ## Done when
 
 - Both native job baselines, including unfiltered uncached Go JSON and the
@@ -24,6 +31,6 @@ capability is missing; do not substitute a selected suite for qualification.
   results or explicit remaining gaps without double counting. The private
   initial/final inventories account for cleanup even on failure. A failure,
   missing required result or unresolved residue blocks handoff; report to
-  `lead`. A reviewed repair or other pre-tag edit requires a new complete run.
+  `lead`. Check a repair with its targeted test first; qualify the final release code. A documentation-only SHA change is not by itself a reason to rerun.
 - Only a qualified SHA is handed to `lead` to check green Linux and Windows
   CI before tagging. Neither tagging nor publication is part of this task.
