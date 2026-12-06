@@ -1,7 +1,12 @@
 package winsys
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/netip"
+	"os/exec"
+	"slices"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -31,8 +36,123 @@ func TestDefaultInterfaceTunnelType(t *testing.T) {
 	}
 }
 
-// Выбор сверяется с GetBestInterfaceEx: без своего туннеля лучший маршрут
-// до внешнего адреса и есть маршрут по умолчанию.
+type observedRoute struct {
+	prefix              netip.Prefix
+	iface               Interface
+	up                  bool
+	tunnel              winipcfg.TunnelType
+	routeMetric, metric uint32
+}
+
+// ActiveStore includes configured routes even on disconnected adapters.
+// Join it with GetAdaptersAddresses, independently of the selector's table APIs.
+func observeRoutes(t *testing.T, ipv6 bool) []observedRoute {
+	t.Helper()
+	family := "IPv4"
+	if ipv6 {
+		family = "IPv6"
+	}
+	query := `$ErrorActionPreference='Stop'; ConvertTo-Json -Compress -InputObject @(Get-NetRoute -PolicyStore ActiveStore -AddressFamily ` +
+		family + ` | Select-Object DestinationPrefix,InterfaceIndex,RouteMetric)`
+	out, err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query).Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			t.Fatalf("Get-NetRoute %s: PowerShell exited with code %d", family, exit.ExitCode())
+		}
+		t.Fatalf("Get-NetRoute %s: could not execute PowerShell", family)
+	}
+	var rows []struct {
+		DestinationPrefix netip.Prefix
+		InterfaceIndex    uint32
+		RouteMetric       *uint32 // zero is valid, null is not
+	}
+	if err := json.Unmarshal(out, &rows); err != nil {
+		t.Fatalf("Get-NetRoute %s: could not decode route observations", family)
+	}
+	if len(rows) == 0 {
+		t.Fatalf("Get-NetRoute %s: no route observations", family)
+	}
+	adapters, err := winipcfg.GetAdaptersAddresses(windows.AF_UNSPEC, winipcfg.GAAFlagIncludeAllInterfaces)
+	if err != nil {
+		t.Fatalf("GetAdaptersAddresses %s: adapter lookup failed", family)
+	}
+	byIndex := make(map[uint32]*winipcfg.IPAdapterAddresses)
+	for _, a := range adapters {
+		index := a.IfIndex
+		if ipv6 {
+			index = a.IPv6IfIndex
+		}
+		if index != 0 {
+			byIndex[index] = a
+		}
+	}
+	var routes []observedRoute
+	for _, row := range rows {
+		a := byIndex[row.InterfaceIndex]
+		if !row.DestinationPrefix.IsValid() || row.DestinationPrefix.Addr().Is6() != ipv6 || row.RouteMetric == nil || a == nil || a.LUID == 0 {
+			t.Fatalf("incomplete %s route or adapter observation", family)
+		}
+		metric := a.Ipv4Metric
+		if ipv6 {
+			metric = a.Ipv6Metric
+		}
+		routes = append(routes, observedRoute{
+			prefix: row.DestinationPrefix, iface: Interface{Index: row.InterfaceIndex, LUID: uint64(a.LUID)},
+			up: a.OperStatus == winipcfg.IfOperStatusUp, tunnel: a.TunnelType,
+			routeMetric: *row.RouteMetric, metric: metric,
+		})
+	}
+	return routes
+}
+
+type defaultExpectation struct {
+	minima []Interface
+	// Compare the destination API only if the default is its sole matching row.
+	compareBest bool
+}
+
+func expectedDefault(routes []observedRoute, dst netip.Addr, exclude uint64) defaultExpectation {
+	var want defaultExpectation
+	var lowest uint64
+	matches := 0
+	for _, r := range routes {
+		if !r.prefix.Contains(dst) {
+			continue
+		}
+		matches++
+		if r.prefix.Bits() != 0 || !r.up || r.iface.LUID == exclude ||
+			r.tunnel == winipcfg.TunnelTypeTeredo || r.tunnel == winipcfg.TunnelTypeIsatap {
+			continue
+		}
+		cost := uint64(r.routeMetric) + uint64(r.metric)
+		if len(want.minima) == 0 || cost < lowest {
+			lowest = cost
+			want.minima = nil
+		}
+		if cost == lowest {
+			want.minima = append(want.minima, r.iface)
+		}
+	}
+	want.compareBest = matches == 1 && len(want.minima) == 1
+	return want
+}
+
+func (want defaultExpectation) check(got Interface, ok bool, err error, best uint32, bestErr error) error {
+	if err != nil {
+		return errors.New("DefaultInterface returned an error")
+	}
+	if ok != (len(want.minima) != 0) || ok && !slices.ContainsFunc(want.minima, func(i Interface) bool {
+		return i.Index == got.Index && i.LUID == got.LUID
+	}) {
+		return fmt.Errorf("selection does not match eligible defaults: ok=%v, minima=%d", ok, len(want.minima))
+	}
+	if want.compareBest && (bestErr != nil || best != got.Index) {
+		return fmt.Errorf("GetBestInterfaceEx did not confirm the sole matching default: error=%v", bestErr != nil)
+	}
+	return nil
+}
+
 func TestDefaultInterfaceMatchesBestRoute(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -43,35 +163,53 @@ func TestDefaultInterfaceMatchesBestRoute(t *testing.T) {
 		{"IPv6", true, netip.MustParseAddr("2606:4700:4700::1111")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			want := expectedDefault(observeRoutes(t, tc.ipv6), tc.dst, 0)
 			iface, ok, err := DefaultInterface(tc.ipv6, 0)
-			if err != nil {
+			best, bestErr := bestInterface(tc.dst)
+			t.Logf("minima=%d compareBest=%v; DefaultInterface: ok=%v error=%v; GetBestInterfaceEx: nonzero=%v error=%v matchesSelection=%v",
+				len(want.minima), want.compareBest, ok, err != nil, best != 0, bestErr != nil,
+				ok && err == nil && bestErr == nil && best == iface.Index)
+			if err := want.check(iface, ok, err, best, bestErr); err != nil {
 				t.Fatal(err)
 			}
-			best, bestErr := bestInterface(tc.dst)
-			t.Logf("DefaultInterface: ok=%v %+v; GetBestInterfaceEx: %d, %v", ok, iface, best, bestErr)
-			bestExcluded := false
-			if bestErr == nil {
-				luid, err := winipcfg.LUIDFromIndex(best)
-				if err != nil {
-					t.Fatal(err)
-				}
-				row, err := luid.Interface()
-				if err != nil {
-					t.Fatal(err)
-				}
-				bestExcluded = excludedTunnelType(row.TunnelType)
-			}
-			if !ok {
-				if bestErr == nil && !bestExcluded {
-					t.Fatalf("маршрута по умолчанию нет, а GetBestInterfaceEx нашёл интерфейс %d", best)
-				}
-				return
-			}
-			if bestErr != nil {
-				t.Fatalf("выбран %+v, а GetBestInterfaceEx: %v", iface, bestErr)
-			}
-			if !bestExcluded && iface.Index != best {
-				t.Fatalf("выбран интерфейс %d (%s), а GetBestInterfaceEx даёт %d", iface.Index, iface.Alias, best)
+		})
+	}
+}
+
+func TestDefaultInterfaceOracle(t *testing.T) {
+	dst := netip.MustParseAddr("192.0.2.1")
+	a, b, c := Interface{Index: 1, LUID: 11}, Interface{Index: 2, LUID: 22}, Interface{Index: 3, LUID: 33}
+	down := observedRoute{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: a}
+	cheap := observedRoute{prefix: down.prefix, iface: b, up: true, routeMetric: 15, metric: 5}
+	costly := observedRoute{prefix: down.prefix, iface: a, up: true, routeMetric: 1, metric: 40}
+	specific := observedRoute{prefix: netip.MustParsePrefix("192.0.2.0/24"), iface: c, up: true}
+	tied := costly
+	tied.metric = 19
+	for _, tc := range []struct {
+		name       string
+		routes     []observedRoute
+		exclude    uint64
+		best       uint32
+		got        Interface
+		ok, accept bool
+	}{
+		{"empty-accept-none", []observedRoute{down}, 0, a.Index, Interface{}, false, true},
+		{"empty-reject-destination", []observedRoute{down}, 0, a.Index, a, true, false},
+		{"unique-reject-wrong-destination", []observedRoute{cheap}, 0, a.Index, b, true, false},
+		{"accept-combined-minimum", []observedRoute{costly, cheap, specific}, 0, c.Index, b, true, true},
+		{"reject-higher-cost", []observedRoute{cheap, costly, specific}, 0, c.Index, a, true, false},
+		{"reject-more-specific", []observedRoute{cheap, costly, specific}, 0, c.Index, c, true, false},
+		{"reject-missing-default", []observedRoute{cheap}, 0, b.Index, Interface{}, false, false},
+		{"tie-first", []observedRoute{cheap, tied}, 0, b.Index, b, true, true},
+		{"tie-second", []observedRoute{cheap, tied}, 0, b.Index, a, true, true},
+		{"reject-excluded", []observedRoute{cheap, costly}, b.LUID, b.Index, b, true, false},
+		{"accept-next-after-exclusion", []observedRoute{cheap, costly}, b.LUID, b.Index, a, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := expectedDefault(tc.routes, dst, tc.exclude)
+			err := want.check(tc.got, tc.ok, nil, tc.best, nil)
+			if (err == nil) != tc.accept {
+				t.Fatalf("check: %v; want accept=%v", err, tc.accept)
 			}
 		})
 	}
@@ -90,7 +228,7 @@ func TestDefaultInterfaceExclude(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ok && again.LUID == iface.LUID {
-		t.Fatalf("исключённый интерфейс %+v выбран снова", iface)
+		t.Fatal("excluded interface was selected again")
 	}
 }
 

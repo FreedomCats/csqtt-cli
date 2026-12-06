@@ -1,6 +1,6 @@
 ---
 kind: task
-status: in-progress
+status: done
 detailed: true
 ---
 
@@ -76,3 +76,30 @@ This task concerns the test oracle, not a change to routing policy.
   assertion and qualification stays blocked pending separate repair and native
   verification. Unexplained observations are not a pass. Raw evidence and the
   restoration comparison stay outside Git.
+
+## Outcome
+
+The original IPv4 assertion failed with the sole link down and passed with
+it up. With the link down, `GetBestInterfaceEx` returned an index, but
+`route print` listed no active IPv4 default. ActiveStore still listed a `/0`
+on the disconnected adapter. With the link up, that default was active and
+its effective metric matched the route metric plus the IPv4 interface metric.
+The selector was correct in both states. No product code or policy changed.
+
+The test now derives eligible minima from ActiveStore and
+`GetAdaptersAddresses`. It requires an error-free no-default result for an
+empty set, accepts any tied minimum otherwise, and requires destination
+agreement only if the eligible default is the sole matching route. Missing or
+unreadable observations fail the test. Controlled cases reject a spurious
+selection even when the destination lookup succeeds, a more-specific route,
+a higher-cost default and an excluded interface. After review, the test
+decodes only PowerShell stdout and reports failures without dumping route
+tables or adapter identifiers.
+
+The final test binary built on Windows. The uncached focused suite exited
+successfully in both states: 24 named passes and one skip with the link down,
+25 passes with it up. Only the live LUID-exclusion test skipped without an
+IPv4 default to exclude; the negative IPv4 assertion ran. IPv6 had no default
+in either state, so this does not establish a positive live IPv6 result. The
+final network snapshots matched the initial ones. Full release qualification
+remains a separate task.
