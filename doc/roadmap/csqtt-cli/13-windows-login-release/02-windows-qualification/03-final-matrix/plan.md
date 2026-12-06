@@ -1,13 +1,11 @@
 ---
-kind: task
+kind: stage
 status: in-progress
-detailed: true
+base: 7d494f9
 depends: [01-peer-counter, 02-offline-supervisor]
 ---
 
 # Qualify the final `main` SHA for v0.8.1
-
-## Task
 
 Execute the [native matrix](../plan.md#native-matrix-for-the-final-candidate)
 after both repairs and all other pre-tag edits are committed. The result is a
@@ -17,32 +15,25 @@ baseline. The local Rust results after `69d5c83` (419 passed, 13 ignored) and
 the offline real-core and Go race results after `2f0e77e` verify the repairs,
 not the release revision on Windows.
 
-## Steps
+`7d494f9` is not qualified. The supervisor `TestRealCore` and Rust
+`without_pin_replies_follow_the_last_sender` each have a named native pass.
+The Go baseline recorded 1,288 passes, 40 skips and two failure events (one
+IPv4 route subtest and its parent), with 18 filters. The scoped Rust run had
+385 passes, ten harness ignores and 17 filtered tests; the interactive login
+selection had 19 passes including subtests. The private protocol retains the
+per-test results, supplements and cleanup limits; none qualify the next SHA.
 
-1. **Check the runner before booking the full run** (matrix §2). On an
-   authorized, isolated Windows amd64 runner, confirm an interactive session can
-   actually open a synthetic WebView2 window; check elevation, network-control
-   permissions, driver policy and console access independent of the test network.
-   Verify the toolchain, pinned inputs and private evidence path. If file exchange
-   needs a check, one harmless file returned intact suffices. If a required
-   capability or approved path is missing, stop and tell `lead`; do not improvise
-   a transfer, weaken protection or start a partial run as qualification.
-2. **Freeze and run the baseline** (matrix §§1, 3–4). Have `lead` identify the
-   clean full `main` SHA after the last pre-tag edit. Run the `test` and `core`
-   job commands on that source; save named results and exit codes. Use the
-   unfiltered Go JSON run for per-test evidence: stock `windows.yml` reports
-   package status, which cannot show which passing packages contained skips.
-3. **Close the native gaps** (matrix §§3–5). Verify named WFP, DNS and route
-   outcomes; elevation alone does not prove execution. Run the full interactive
-   captcha package, both adapter cases with the verified Wintun DLL, the named
-   ignored Rust soak and Rust-inclusive notices as specified. Neither a DLL
-   signature check nor a green hosted job exercises those opt-ins.
-4. **Decide before tagging** (matrix §§6–7). Compare final and initial state
-   even on failure; reconcile tests by name and SHA. Report missing evidence
-   or unresolved failures privately; a green retry alone is not a diagnosis.
-   Hand only a fully qualified SHA to `lead`, who checks green Linux and Windows
-   CI on that SHA before tagging. The tag workflow reruns CI and builds a draft;
-   it is not the pre-tag qualification run.
+## Children
+
+1. [Validate the Windows default-route oracle](01-route-oracle/plan.md).
+   Diagnose the failed comparison in both link states. If the selector
+   violates its contract, hand the evidence to `lead` for a separate repair.
+2. [Account for every filter before the run](02-coverage-preflight/plan.md).
+   Establish which unchanged assertions can run on owned fixtures or under
+   isolation, and surface any required check without an authorized path.
+3. [Run the complete matrix on one frozen SHA](03-qualify-sha/plan.md).
+   Start only after the oracle, any resulting repairs and the coverage
+   preflight are accepted. Do not book a known-partial run.
 
 ## Done when
 
