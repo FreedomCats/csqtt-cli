@@ -1,19 +1,30 @@
 ---
-kind: task
+kind: stage
 status: in-progress
-detailed: true
+base: f1f4587
 depends: [01-login-fix]
 ---
 
 # Qualify the release revision on native Windows
 
-## Task
-
 Establish whether the complete `main` candidate can ship, not just whether the
 login package passes. Use `.github/workflows/windows.yml` as the baseline for
 both jobs; supplement it where ordinary CI leaves native tests disabled.
 
-## Steps
+## Children
+
+1. [Resolve the Rust peer counter failure](01-peer-counter/plan.md) — establish
+   what happened to the second datagram before asserting bytes and reply ownership.
+2. [Make the real-core supervisor check independent of VK](02-offline-supervisor/plan.md)
+   — prove controlled shutdown of the real process and hash exhaustion separately.
+3. [Qualify the final `main` SHA](03-final-matrix/plan.md) — after both fixes,
+   run the complete native matrix below. Earlier runs are diagnostic evidence,
+   not qualification of the release SHA.
+
+The first two changes can be reviewed and verified locally and do not depend
+on each other or on access to the Windows runner.
+
+## Native matrix for the final candidate
 
 1. **Freeze the input.** Have `lead` commit all intended pre-tag changes to `main`,
    including these steps and any remaining pre-release documentation. Record the
@@ -31,7 +42,10 @@ both jobs; supplement it where ordinary CI leaves native tests disabled.
    the SHA outside Git; do not let an output pipeline mask a failed command.
 3. **Run the `test` job.** From the module root, with opt-ins unset, run in order:
    `go build ./...`, `go vet ./...`, `go mod download`, `go test -count=1 -json ./...`.
-   Do not use `-short`. Run elevated so `internal/winsys` exercises the WFP sessions,
+   Do not use `-short` or exclude tests. Verify named results for `TestAutoSolveAccepted`,
+   `TestAutoSolveFailures`, `TestAutoSolveHangs`, `TestAutoSolveCancel`, `TestAutoRun`
+   and `TestAutoRunDiagnostics`, including their subtests. The earlier filtered run
+   did **not run** those families. Run elevated so `internal/winsys` exercises the WFP sessions,
    DNS changes, lockdown and route notifications. Check individual results, notably
    `TestDNSGuardPermitsPrograms` and `TestWatchNetworkSeesRouteChange`: both can
    skip even in a green package. Do not run other workloads on this system while
