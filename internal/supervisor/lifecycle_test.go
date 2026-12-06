@@ -333,8 +333,8 @@ func TestAllHashesDead(t *testing.T) {
 	hashes := []string{"hash-a-0123456789", "hash-b-0123456789"}
 	h := newHarness(t, Options{Config: coreproc.Config{Hashes: hashes}},
 		join(recStart, []string{
-			unavailableLine("hash-a-0123456789", 951),
-			unavailableLine("hash-b-0123456789", 954),
+			unavailableLine(hashes[0], 951),
+			unavailableLine(hashes[1], 954),
 		}),
 	)
 	err := h.result(h.run())
@@ -342,21 +342,43 @@ func TestAllHashesDead(t *testing.T) {
 	if !errors.As(err, &he) {
 		t.Fatalf("Run() = %v", err)
 	}
-	if len(he.Dead) != 2 {
-		t.Errorf("Dead = %v", he.Dead)
+	if want := []DeadHash{{hashes[0], 951}, {hashes[1], 954}}; !slices.Equal(he.Dead, want) {
+		t.Errorf("Dead = %v, want %v", he.Dead, want)
+	}
+	if stops := h.transitionsTo(StateStopping); len(stops) != 1 || !errors.Is(stops[0].Cause, he) {
+		t.Errorf("expected one stopping transition with the exhaustion cause, got %+v", stops)
 	}
 	msg := err.Error()
 	for _, want := range []string{"все звонки VK недоступны (2)", "951, 954", "csqtt-cli profile set"} {
 		if !strings.Contains(msg, want) {
-			t.Errorf("в тексте нет %q: %s", want, msg)
+			t.Errorf("error lacks %q: %s", want, msg)
 		}
 	}
-	if strings.Contains(msg, "hash-") {
-		t.Errorf("текст печатает хеш: %s", msg)
+	logs := h.logLines()
+	want := []string{
+		"ошибка VK 951) — хеш исключён из следующих попыток, годных осталось 1",
+		"ошибка VK 954) — хеш исключён из следующих попыток, годных осталось 0",
+	}
+	if len(logs) != len(want) {
+		t.Errorf("expected two exclusion diagnostics, got %q", logs)
+	} else {
+		for i, suffix := range want {
+			if !strings.HasSuffix(logs[i], suffix) {
+				t.Errorf("log[%d] = %q, want suffix %q", i, logs[i], suffix)
+			}
+		}
+	}
+	for _, line := range append(logs, msg) {
+		if strings.Contains(line, "hash-") {
+			t.Errorf("diagnostic contains a hash prefix: %q", line)
+		}
 	}
 	cores := h.attempts()
-	if len(cores) != 1 || !cores[0].wasStopped() {
-		t.Fatalf("попыток %d, ядру послан Stop: %v", len(cores), cores[0].wasStopped())
+	if len(cores) != 1 {
+		t.Fatalf("attempts = %d, want 1", len(cores))
+	}
+	if !cores[0].wasStopped() {
+		t.Error("core was not stopped after hash exhaustion")
 	}
 }
 
