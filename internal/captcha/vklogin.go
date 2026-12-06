@@ -175,6 +175,9 @@ type loginFlow struct {
 	decided       map[string]bool
 	expiryRetried bool
 	silentRetried bool
+	// WebView2 can return to an empty callback after sign-in. Allow one
+	// further authorization in the same profile to reach app consent.
+	retryEmpty bool
 }
 
 func newLoginFlow(logf func(string, ...any)) *loginFlow {
@@ -253,6 +256,11 @@ func (f *loginFlow) observe(raw string, final bool) loginStep {
 
 	if blank && final {
 		f.decided[raw] = true
+		if f.retryEmpty {
+			f.retryEmpty = false
+			f.log("[VK] empty callback after sign-in; reopening the authorization page once")
+			return loginStep{action: loginRetry}
+		}
 		f.log("[VK] вход: в адресе blank.html нет ни токена, ни ошибки")
 		return loginStep{action: loginFail, err: ErrLoginNoToken}
 	}

@@ -179,6 +179,35 @@ func (s *loginStand) handler() http.Handler {
 		blank := "https://oauth.vk.ru/blank.html"
 		redirect := func(to string) { http.Redirect(w, r, to, http.StatusFound) }
 		switch scenario {
+		case "late-fragment":
+			redirect(blank + "?finish=fragment")
+		case "quiet-read":
+			redirect(blank + "?finish=quiet-read")
+		case "retry-chain":
+			switch n {
+			case 1:
+				redirect(blank + "?finish=stale-hash#payload=" + url.QueryEscape(`{"type":"silent_token","token":"synthetic"}`))
+			case 2:
+				redirect(blank)
+			case 3:
+				redirect(blank + "#" + token("60"))
+			default:
+				redirect(blank + "#" + token("0"))
+			}
+		case "leave-silent":
+			redirect(blank + "?finish=leave#payload=" + url.QueryEscape(`{"type":"silent_token","token":"synthetic"}`))
+		case "restore-silent":
+			redirect(blank + "?finish=restore#payload=" + url.QueryEscape(`{"type":"silent_token","token":"synthetic"}`))
+		case "same-silent":
+			redirect(blank + "#payload=" + url.QueryEscape(`{"type":"silent_token","token":"synthetic"}`))
+		case "same-expiring":
+			redirect(blank + "#access_token=synthetic&expires_in=60")
+		case "empty-first":
+			if n == 1 {
+				redirect(blank)
+			} else {
+				redirect(blank + "#" + token("0"))
+			}
 		case "redirect":
 			redirect(blank + "#" + token("0"))
 		case "query":
@@ -218,6 +247,35 @@ func (s *loginStand) handler() http.Handler {
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		io.WriteString(w, `<!doctype html><meta charset="utf-8"><title>blank</title>`)
+		switch r.URL.Query().Get("finish") {
+		case "fragment":
+			fmt.Fprintf(w, `<script>addEventListener("load", () => setTimeout(() => {
+				location.hash = "access_token=%s&expires_in=0&user_id=%s";
+			}, 150));</script>`, standVKToken("late-fragment", 1), standUserID)
+		case "quiet-read":
+			// The first deadline is too early. replaceState does not fire hashchange.
+			fmt.Fprintf(w, `<script>addEventListener("load", () => {
+				setTimeout(() => { location.hash = "waiting"; }, 1200);
+				setTimeout(() => history.replaceState(null, "", "#access_token=%s&expires_in=0&user_id=%s"), 2500);
+			});</script>`, standVKToken("quiet-read", 1), standUserID)
+		case "stale-hash":
+			io.WriteString(w, `<script>setTimeout(() => { location.hash = "error=stale"; }, 200);</script>`)
+		case "leave":
+			io.WriteString(w, `<script>setTimeout(() => location.replace("?finish=after-leave"), 150);</script>`)
+		case "restore":
+			// Model a cache restore before the silent retry is due. Neither
+			// the restored callback nor the old timer may reopen authorization.
+			fmt.Fprintf(w, `<script>addEventListener("load", () => {
+				setTimeout(() => {
+					dispatchEvent(new PageTransitionEvent("pagehide", {persisted: true}));
+					dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}));
+				}, 150);
+				setTimeout(() => location.replace("?finish=restored#access_token=%s&expires_in=0&user_id=%s"), 2200);
+			});</script>`, standVKToken("restore-silent", 1), standUserID)
+		case "after-leave":
+			fmt.Fprintf(w, `<script>setTimeout(() => history.replaceState(null, "",
+				"#access_token=%s&expires_in=0&user_id=%s"), 300);</script>`, standVKToken("leave-silent", 1), standUserID)
+		}
 	})
 	return mux
 }

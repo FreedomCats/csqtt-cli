@@ -49,7 +49,9 @@ func TestWebView2LoginToken(t *testing.T) {
 		scenario string
 		logins   int
 	}{
-		{"redirect", 1}, {"js", 1}, {"query", 1}, {"expiring", 2}, {"silent", 2},
+		{"redirect", 1}, {"js", 1}, {"late-fragment", 1}, {"empty-first", 2},
+		{"quiet-read", 1}, {"retry-chain", 4}, {"leave-silent", 1}, {"restore-silent", 1},
+		{"query", 1}, {"expiring", 2}, {"silent", 2},
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {
 			s := newLoginStand(t)
@@ -61,6 +63,9 @@ func TestWebView2LoginToken(t *testing.T) {
 			tok, err := w.Login(ctx)
 			if err != nil {
 				t.Fatalf("Login: %v", err)
+			}
+			if calls, _ := s.hits(tc.scenario); calls != tc.logins {
+				t.Errorf("authorization requests: got %d, want %d", calls, tc.logins)
 			}
 			if tok.AccessToken != standVKToken(tc.scenario, tc.logins) || tok.UserID != standUserID {
 				t.Fatalf("итог входа: user_id %q, токен ожидаемый: %v", tok.UserID,
@@ -83,6 +88,39 @@ func TestWebView2LoginDenied(t *testing.T) {
 	var e *VKAuthError
 	if !errors.As(err, &e) || e.Code != "access_denied" {
 		t.Fatalf("ошибка %v", err)
+	}
+}
+
+func TestWebView2LoginRepeatedToken(t *testing.T) {
+	for _, tc := range []struct {
+		scenario string
+		want     error
+	}{{"same-expiring", ErrLoginExpiring}, {"same-silent", ErrLoginSilent}} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			s := newLoginStand(t)
+			w, _, _ := newLoginWebView2(t, s, tc.scenario)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if _, err := w.Login(ctx); !errors.Is(err, tc.want) {
+				t.Fatalf("Login: got %v, want %v", err, tc.want)
+			}
+			if calls, _ := s.hits(tc.scenario); calls != 2 {
+				t.Errorf("authorization requests: got %d, want 2", calls)
+			}
+		})
+	}
+}
+
+func TestWebView2LoginNoToken(t *testing.T) {
+	s := newLoginStand(t)
+	w, _, _ := newLoginWebView2(t, s, "notoken")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := w.Login(ctx); !errors.Is(err, ErrLoginNoToken) {
+		t.Fatalf("Login: got %v, want ErrLoginNoToken", err)
+	}
+	if calls, _ := s.hits("notoken"); calls != 2 {
+		t.Errorf("authorization requests: got %d, want 2", calls)
 	}
 }
 
@@ -118,7 +156,7 @@ func TestWebView2LoginDeadline(t *testing.T) {
 func TestLoginJS(t *testing.T) {
 	js := loginJS("__binding")
 	for _, want := range []string{`"__binding"`, `"oauth.vk.ru"`, `"oauth.vk.com"`,
-		`"/blank.html"`, `"#payload="`, "hashchange", "window.top !== window"} {
+		`"/blank.html"`, `"#payload="`, "hashchange", "window.top !== window", "getRandomValues"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("в скрипте нет %s:\n%s", want, js)
 		}

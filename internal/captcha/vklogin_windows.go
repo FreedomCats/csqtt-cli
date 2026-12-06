@@ -38,15 +38,47 @@ func loginJS(binding string) string {
 	return `(function () {
 	if (window.top !== window) { return; }
 	var hosts = ` + string(hosts) + `, name = ` + string(name) + `, path = ` + string(path) + `;
-	function report() {
-		var l = window.location;
-		if (hosts.indexOf(l.hostname) < 0) { return; }
-		if (l.pathname !== path && l.hash.indexOf("#payload=") !== 0) { return; }
-		var f = window[name];
-		if (typeof f === "function") { f(l.href); }
+	if (hosts.indexOf(window.location.hostname) < 0) { return; }
+	var send, doc, timer;
+	function begin() {
+		send = window[name];
+		if (typeof send !== "function") { return; }
+		// A restored document keeps its id; a fresh document gets 128 random bits.
+		if (!doc) { doc = crypto.getRandomValues(new Uint32Array(4)).join("-"); }
+		send(doc, "begin", "");
+		report("observe");
 	}
-	report();
-	window.addEventListener("hashchange", report);
+	function report(event) {
+		if (!doc) { return; }
+		var l = window.location;
+		if (l.pathname !== path && l.hash.indexOf("#payload=") !== 0) { return; }
+		send(doc, event, l.href);
+	}
+	// Init runs before the page can finish a same-document OAuth redirect.
+	// Read tokens immediately, but allow a loaded callback to settle before
+	// reporting a missing token. Navigation discards the old document's timer.
+	function settled() {
+		window.clearTimeout(timer);
+		if (window.location.pathname === path) {
+			timer = window.setTimeout(function () { report("settled"); }, 2000);
+		}
+	}
+	begin();
+	window.addEventListener("load", function () {
+		if (!doc) { begin(); }
+		settled();
+	}, {once: true});
+	window.addEventListener("hashchange", function () {
+		report("observe");
+		if (document.readyState === "complete") { settled(); }
+	});
+	window.addEventListener("pagehide", function () {
+		window.clearTimeout(timer);
+		if (doc) { send(doc, "end", ""); }
+	});
+	window.addEventListener("pageshow", function (e) {
+		if (e.persisted) { begin(); settled(); }
+	});
 })();`
 }
 
@@ -126,19 +158,57 @@ func (s *WebView2) Login(ctx context.Context) (VKToken, error) {
 		// Bind зовёт функцию на нити окна, таймер повтора — на своей, и
 		// повтор уходит на нить окна через dispatch: flow живёт только там.
 		flow := newLoginFlow(s.opts.Logf)
-		_ = w.Bind(loginBindingName, func(href string) {
-			st := flow.observe(href, true)
+		flow.retryEmpty = true
+		// Reports belong to a document, not a URL: two visits may have
+		// identical callbacks. Retry budgets belong to the whole login.
+		var current, pendingRetry string
+		// Only documents that spent a retry are retained across history restores.
+		retried := make(map[string]bool)
+		var finished bool
+		_ = w.Bind(loginBindingName, func(doc, event, href string) {
+			if finished {
+				return
+			}
+			switch event {
+			case "begin":
+				if current == doc {
+					return
+				}
+				current, pendingRetry = doc, ""
+				clear(flow.decided)
+				return
+			case "end":
+				if current == doc {
+					current, pendingRetry = "", ""
+				}
+				return
+			case "observe", "settled":
+				if current != doc || retried[doc] {
+					return
+				}
+			default:
+				return
+			}
+			st := flow.observe(href, event == "settled")
 			switch st.action {
 			case loginDone, loginFail:
+				finished = true
 				report(st)
 				w.Destroy()
 			case loginRetry:
+				retried[doc] = true
 				if st.delay <= 0 {
 					w.Navigate(authURL)
 					return
 				}
+				pendingRetry = doc
 				time.AfterFunc(st.delay, func() {
-					win.dispatch(func(w webview2.WebView) { w.Navigate(authURL) })
+					win.dispatch(func(w webview2.WebView) {
+						if pendingRetry == doc {
+							pendingRetry = ""
+							w.Navigate(authURL)
+						}
+					})
 				})
 			}
 		})
