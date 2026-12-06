@@ -111,7 +111,7 @@ The source assessment is complete and recommends deferring migration, retaining 
 patched 2.5.0 core in v0.8.0. A core migration requires separate user authorization
 and a decision on whether to include Gooby and accept its local trust boundary.
 
-### 13. [Windows VK login and bugfix release](13-windows-login-release/plan.md) — blocked on release scope
+### 13. [Windows VK login and bugfix release](13-windows-login-release/plan.md) — in progress
 
 Review the fix for issue #1, run the full Windows checks, resolve failures and publish
-a verified release. Select the release baseline before tagging.
+a verified `v0.8.1` release from `main`, including the accepted routing fixes.
