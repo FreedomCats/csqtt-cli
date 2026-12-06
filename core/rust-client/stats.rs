@@ -18,6 +18,8 @@ pub struct Stats {
     /// Direct-path downlink only: packets produced by the direct stack, counted
     /// once at the same inbound-queue point as the tunnel downlink.
     pub direct_bytes_down: AtomicI64,
+    #[cfg(test)]
+    pub(crate) peer_rejections: AtomicI64,
     pub active_connections: AtomicI32,
 }
 

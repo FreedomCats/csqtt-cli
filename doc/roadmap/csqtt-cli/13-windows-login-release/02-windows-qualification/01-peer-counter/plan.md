@@ -1,6 +1,6 @@
 ---
 kind: task
-status: in-progress
+status: done
 detailed: true
 ---
 
@@ -65,3 +65,26 @@ qualification](../03-final-matrix/plan.md).
 - Vendor verification, the native local build and the Rust suite pass with the
   reviewed change; any separate product fix needed to meet these criteria has
   been accepted. The upstream pin and runtime peer/accounting contracts are intact.
+
+## Outcome
+
+The original test reproduced 44 instead of 88 in a loopback-only run. The
+reader admitted both 44-byte SYNs and selected the second sender for replies.
+The first dispatch was `Direct`. After its TCP connect failed, the relay's
+failure memory sent the second SYN towards the tunnel; with no workers it was
+`Dropped` and earned no credit. Waiting longer would not change that result.
+The original Windows run did not trace dispatch, so its cause is not known.
+
+The fixture now sends an ACK for a synthetically established direct flow: no
+outer connect is needed. It still uses the real UDP reader, dispatcher and
+accounting. Each send must produce its own observed result before the next
+send or reply check. Without a pin, the test requires exactly 40 then 80
+direct bytes. With a pin, a test-only counter in the reader acknowledges each
+rejection before the test checks that no bytes were credited. All three tests
+verify the reply on both sockets, including the case where the pinned sender
+has not sent anything yet.
+
+The three named tests passed individually. Vendor verification against the
+unchanged pin, the native build and the default Rust suite passed locally
+(419 passed, 13 ignored). No runtime change or separate product defect was
+identified. Native Windows qualification remains a separate task.

@@ -5,6 +5,12 @@
 use super::*;
 use std::sync::atomic::Ordering;
 
+impl Dispatcher {
+    pub(crate) fn seed_direct_tcp_flow(&self, src: SocketAddr, dst: SocketAddr) {
+        self.direct_relay.as_ref().unwrap().seed_tcp_flow(src, dst);
+    }
+}
+
 /// Dispatcher fixture with no registered workers. With `with_direct_relay` the
 /// direct stack exists and the IP rule sends `192.0.2.0/24` to it; without the
 /// relay every packet is tunnel-bound.

@@ -9,6 +9,15 @@
 
 use super::*;
 
+impl DirectRelay {
+    pub(crate) fn seed_tcp_flow(&self, src: SocketAddr, dst: SocketAddr) {
+        self.active_tcp
+            .write()
+            .unwrap()
+            .insert((src, dst), std::time::Instant::now());
+    }
+}
+
 /// The application side of a flow.
 fn app(port: u16) -> SocketAddr {
     SocketAddr::new("10.66.67.2".parse().unwrap(), port)
@@ -62,11 +71,7 @@ fn fill_direct_state(
     socket: Arc<tokio::net::UdpSocket>,
 ) -> (SocketAddr, SocketAddr) {
     let key = (app(54321), destination("192.0.2.10", 80));
-    relay
-        .active_tcp
-        .write()
-        .unwrap()
-        .insert(key, std::time::Instant::now());
+    relay.seed_tcp_flow(key.0, key.1);
     relay
         .udp_sessions
         .write()

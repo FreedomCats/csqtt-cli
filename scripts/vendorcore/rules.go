@@ -425,7 +425,10 @@ var rules = []rule{
 		// -listen-peer PeerGate::admit делает то же.
 		File: "rust-client/dispatcher.rs", Count: 1,
 		Pattern: `(?m)^( +)let previous = client\.load\(\);\n +if previous\.as_deref\(\) != Some\(&address\) \{\n +client\.store\(Some\(Arc::new\(address\)\)\);\n +\}$`,
-		Replace: to("${1}if !gate.admit(address, &client) {\n${1}    continue;\n${1}}"),
+		Replace: to("${1}if !gate.admit(address, &client) {\n" +
+			"${1}    #[cfg(test)]\n" +
+			"${1}    stats.peer_rejections.fetch_add(1, Ordering::Relaxed);\n" +
+			"${1}    continue;\n${1}}"),
 	},
 
 	// П5: окно капчи человеку — 180 секунд: ручное окно в конце цепочки auto
@@ -768,7 +771,9 @@ var rules = []rule{
 			"${1}pub direct_bytes_up: AtomicI64,\n" +
 			"${1}/// Direct-path downlink only: packets produced by the direct stack, counted\n" +
 			"${1}/// once at the same inbound-queue point as the tunnel downlink.\n" +
-			"${1}pub direct_bytes_down: AtomicI64,"),
+			"${1}pub direct_bytes_down: AtomicI64,\n" +
+			"${1}#[cfg(test)]\n" +
+			"${1}pub(crate) peer_rejections: AtomicI64,"),
 	},
 	{
 		File: "rust-client/stats.rs", Count: 1,

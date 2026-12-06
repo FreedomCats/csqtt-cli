@@ -1199,6 +1199,8 @@ impl Dispatcher {
                             continue;
                         }
                         if !gate.admit(address, &client) {
+                            #[cfg(test)]
+                            stats.peer_rejections.fetch_add(1, Ordering::Relaxed);
                             continue;
                         }
                         let length = packet.len();

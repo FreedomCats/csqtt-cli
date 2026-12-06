@@ -198,15 +198,14 @@ mod tests {
         assert_eq!(listen_event("70000"), None);
     }
 
-    /// Dispatcher without workers. Admission is visible in direct_bytes_up:
-    /// the direct path is the first thing dispatch tries, after PeerGate::admit
-    /// and before the worker check. Replies (return_packet) go to the address in
-    /// client — that is what we check.
+    /// Dispatcher without workers. Each admitted ACK is credited after direct
+    /// dispatch; a foreign input is acknowledged at the reader's rejection branch.
     struct Fixture {
         dispatcher: Arc<Dispatcher>,
         core: SocketAddr,
         stats: Arc<Stats>,
         pool: Arc<PacketPool>,
+        ack: Vec<u8>,
     }
 
     /// Documentation address 192.0.2.0/24 goes to the direct path: with
@@ -242,27 +241,21 @@ mod tests {
         )
         .await
         .unwrap();
+        // A SYN would start an outer connect. If it failed, the next SYN to
+        // the same IP could take the tunnel instead. An ACK on an established
+        // direct flow exercises the real dispatch and accounting without a connect.
+        let src = address("198.51.100.2:54321");
+        let dst = address("192.0.2.10:80");
+        dispatcher.seed_direct_tcp_flow(src, dst);
+        let ack = crate::direct_relay::build_tcp_packet(src, dst, 1000, 1, 0x10, &[])
+            .expect("synthetic TCP ACK");
         Fixture {
             dispatcher,
             core: address(&format!("127.0.0.1:{port}")),
             stats,
             pool,
+            ack,
         }
-    }
-
-    /// Valid direct TCP SYN to a documentation address: read_udp forwards it
-    /// and the direct relay accepts it, so admission is visible in
-    /// direct_bytes_up.
-    fn direct_syn() -> Vec<u8> {
-        crate::direct_relay::build_tcp_packet(
-            address("10.0.0.2:54321"),
-            address("192.0.2.10:80"),
-            1000,
-            0,
-            0x02,
-            &[],
-        )
-        .expect("synthetic TCP SYN")
     }
 
     impl Fixture {
@@ -274,17 +267,45 @@ mod tests {
             self.dispatcher.return_packet(packet);
         }
 
-        /// Direct-path uplink bytes; waits for the reader to process what was
-        /// sent.
-        async fn direct_bytes(&self) -> i64 {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            self.stats.direct_bytes_up.load(Ordering::Relaxed)
+        /// Send one datagram at a time. Do not send the next one (or test the
+        /// reply destination) until this one's credit or rejection is visible.
+        async fn send(&self, sender: &UdpSocket, admitted: i64, rejected: i64) {
+            let from = sender.local_addr().unwrap();
+            let expected = (admitted * self.ack.len() as i64, rejected);
+            let observe = || {
+                (
+                    self.stats.direct_bytes_up.load(Ordering::Relaxed),
+                    self.stats.peer_rejections.load(Ordering::Relaxed),
+                )
+            };
+            let before = observe();
+            assert_eq!(
+                sender.send_to(&self.ack, self.core).await.unwrap(),
+                self.ack.len()
+            );
+            let seen = tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let seen = observe();
+                    if seen != before {
+                        return seen;
+                    }
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "reader timed out after send from {from}: expected (direct bytes, rejections) \
+                     {expected:?}, last {:?}",
+                    observe()
+                )
+            });
+            assert_eq!(seen, expected, "reader accounting after send from {from}");
+            assert_eq!(self.stats.total_bytes_up.load(Ordering::Relaxed), 0);
         }
     }
 
-    /// Reads the next non-IP datagram: the direct stack answers a direct SYN
-    /// with an IP packet of its own, and the reply tests look only at the
-    /// synthetic 0x80 answer.
+    /// Ignore IP responses from the direct stack; check the synthetic reply.
     async fn receive(socket: &UdpSocket, wait: Duration) -> Option<Vec<u8>> {
         let deadline = tokio::time::Instant::now() + wait;
         loop {
@@ -313,16 +334,9 @@ mod tests {
     async fn foreign_datagram_neither_enters_the_core_nor_redirects_replies() {
         let (shell, stranger) = sockets().await;
         let fixture = start(Some(shell.local_addr().unwrap())).await;
-        let syn = direct_syn();
-
-        stranger.send_to(&syn, fixture.core).await.unwrap();
-        shell.send_to(&syn, fixture.core).await.unwrap();
-        stranger.send_to(&syn, fixture.core).await.unwrap();
-        assert_eq!(
-            fixture.direct_bytes().await,
-            syn.len() as i64,
-            "foreign datagram reached the direct path"
-        );
+        fixture.send(&stranger, 0, 1).await;
+        fixture.send(&shell, 1, 1).await;
+        fixture.send(&stranger, 1, 2).await;
 
         fixture.reply(0x80);
         assert_eq!(receive(&shell, Duration::from_secs(1)).await, Some(vec![0x80]));
@@ -334,8 +348,7 @@ mod tests {
     async fn pinned_peer_gets_replies_before_its_first_datagram() {
         let (shell, stranger) = sockets().await;
         let fixture = start(Some(shell.local_addr().unwrap())).await;
-        stranger.send_to(&direct_syn(), fixture.core).await.unwrap();
-        assert_eq!(fixture.direct_bytes().await, 0);
+        fixture.send(&stranger, 0, 1).await;
 
         fixture.reply(0x80);
         assert_eq!(receive(&shell, Duration::from_secs(1)).await, Some(vec![0x80]));
@@ -349,12 +362,8 @@ mod tests {
     async fn without_pin_replies_follow_the_last_sender() {
         let (shell, stranger) = sockets().await;
         let fixture = start(None).await;
-        let syn = direct_syn();
-
-        shell.send_to(&syn, fixture.core).await.unwrap();
-        assert_eq!(fixture.direct_bytes().await, syn.len() as i64);
-        stranger.send_to(&syn, fixture.core).await.unwrap();
-        assert_eq!(fixture.direct_bytes().await, (syn.len() * 2) as i64);
+        fixture.send(&shell, 1, 0).await;
+        fixture.send(&stranger, 2, 0).await;
 
         fixture.reply(0x80);
         assert_eq!(receive(&stranger, Duration::from_secs(1)).await, Some(vec![0x80]));
