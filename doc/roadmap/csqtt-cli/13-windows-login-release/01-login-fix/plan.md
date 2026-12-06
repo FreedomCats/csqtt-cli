@@ -1,6 +1,6 @@
 ---
 kind: task
-status: in-progress
+status: done
 detailed: true
 ---
 
@@ -52,3 +52,24 @@ release matrix belongs to [Windows qualification](../02-windows-qualification/pl
 - Review found no outstanding blocker; the coordinator has committed the reviewed fix,
   tests and matching documentation. The outcome identifies the commit and the
   stand's verification limit, without raw logs, callback URLs or credentials.
+
+## Outcome
+
+The fix is on `main` in `dbd03ee`. With identical test files and a real WebView2 window,
+`late-fragment` returned the missing-token error before the fix and succeeded
+on the first authorization after it. `empty-first` succeeded on the second
+authorization; two empty callbacks produced `ErrLoginNoToken`. The CDP path
+did not opt into the new retry.
+
+Review caught two regressions before acceptance: restoring a document could
+count its earlier answer twice, and ID generation required a newer Runtime API.
+Restores now retain the document's decision without reviving its pending retry;
+a fresh document with the same URL is still a new answer. ID generation uses
+`getRandomValues`. The native Windows build and focused login suite passed
+(48 passes including subtests, no skips). The Linux build, vet and uncached
+race-enabled Go suite also passed.
+
+The stand used synthetic OAuth responses. It proves the delayed-fragment case,
+not the reporter's redirect sequence or a live VK login. The restore test sent
+history lifecycle events; actual back/forward caching and an older Runtime
+were not tested. Full Windows release qualification is the next task.
