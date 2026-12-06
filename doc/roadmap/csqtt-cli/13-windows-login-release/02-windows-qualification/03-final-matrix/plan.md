@@ -1,6 +1,7 @@
 ---
 kind: task
-status: todo
+status: in-progress
+detailed: true
 depends: [01-peer-counter, 02-offline-supervisor]
 ---
 
@@ -11,8 +12,37 @@ depends: [01-peer-counter, 02-offline-supervisor]
 Execute the [native matrix](../plan.md#native-matrix-for-the-final-candidate)
 after both repairs and all other pre-tag edits are committed. The result is a
 release decision for one clean `main` SHA, not a sum of earlier partial runs.
-Retain previous evidence for its own revision; a change in how files reach a
-runner is not a reason to repeat tests on an unchanged revision.
+The filtered Go run and focused login results on `f1f4587` are not a full
+baseline. The local Rust results after `69d5c83` (419 passed, 13 ignored) and
+the offline real-core and Go race results after `2f0e77e` verify the repairs,
+not the release revision on Windows.
+
+## Steps
+
+1. **Check the runner before booking the full run** (matrix §2). On an
+   authorized, isolated Windows amd64 runner, confirm an interactive session can
+   actually open a synthetic WebView2 window; check elevation, network-control
+   permissions, driver policy and console access independent of the test network.
+   Verify the toolchain, pinned inputs and private evidence path. If file exchange
+   needs a check, one harmless file returned intact suffices. If a required
+   capability or approved path is missing, stop and tell `lead`; do not improvise
+   a transfer, weaken protection or start a partial run as qualification.
+2. **Freeze and run the baseline** (matrix §§1, 3–4). Have `lead` identify the
+   clean full `main` SHA after the last pre-tag edit. Run the `test` and `core`
+   job commands on that source; save named results and exit codes. Use the
+   unfiltered Go JSON run for per-test evidence: stock `windows.yml` reports
+   package status, which cannot show which passing packages contained skips.
+3. **Close the native gaps** (matrix §§3–5). Verify named WFP, DNS and route
+   outcomes; elevation alone does not prove execution. Run the full interactive
+   captcha package, both adapter cases with the verified Wintun DLL, the named
+   ignored Rust soak and Rust-inclusive notices as specified. Neither a DLL
+   signature check nor a green hosted job exercises those opt-ins.
+4. **Decide before tagging** (matrix §§6–7). Compare final and initial state
+   even on failure; reconcile tests by name and SHA. Report missing evidence
+   or unresolved failures privately; a green retry alone is not a diagnosis.
+   Hand only a fully qualified SHA to `lead`, who checks green Linux and Windows
+   CI on that SHA before tagging. The tag workflow reruns CI and builds a draft;
+   it is not the pre-tag qualification run.
 
 ## Done when
 
